@@ -1,83 +1,53 @@
-#ifndef SNOWMAN_SNOWTOOLS_COVERAGE_H__
-#define SNOWMAN_SNOWTOOLS_COVERAGE_H__
+#ifndef VBAM_ST_COVERAGE_H__
+#define VBAM_ST_COVERAGE_H__
 
-#include <memory>
-#include <unordered_map>
-#include <vector>
+#include <array>
 #include <cstdint>
-#include <vector>
-#include <cassert> 
-#include <iostream>
-#include <memory>
-#include <fstream>
-
-//#include "htslib/hts.h"
-//#include "htslib/sam.h"
-//#include "htslib/bgzf.h"
-//#include "htslib/kstring.h"
+#include <unordered_map>
 
 #include "SeqLib/BamRecord.h"
-#include "SeqLib/GenomicRegionCollection.h"
 
-typedef std::shared_ptr<std::vector<uint16_t>> uint16_sp;
-typedef std::unordered_map<int,int> CovMap;
-//typedef std::unordered_map<int,CovMap> CovMapMap;
-
-  /** Hold base-pair or binned coverage across an interval or genome
-   *
-   * Currently stores coverage as an unordered_map.
-   */
+/** Base-pair coverage over the stretch of genome that is currently being processed.
+ *
+ * Coverage is stored in fixed-size blocks of consecutive positions that are
+ * allocated on first use, so adding a read and querying a position are
+ * (nearly) plain array accesses, while regions without reads cost nothing.
+ * The object is meant to be cleared regularly (see VariantBamWalker), so
+ * that it only ever holds a window of the genome.
+ */
 class STCoverage {
-  
- private:
-
-  SeqLib::GRC m_grc;
-  SeqLib::GenomicRegion m_gr;
-
-  //CovMapMap m_map;
-  std::vector<CovMap> m_map;
-
-  uint16_sp v;
-
 
  public:
-
-  /** Clear the coverage map */
-  void clear();
-
-
-  /** */
-  void settleCoverage();
-      
-  /** Add a read to this coverage track 
-   * @param reserve_size Upper bound estimate for size of map. Not a hard
-   *   cutoff but improves performance if total number of positions is less than this, 
-   *   as it will not rehash. */
-  void addRead(const SeqLib::BamRecord &r, int buff, bool full_length);
-
-  /** Make a new coverage object at interval gr */
-  STCoverage(const SeqLib::GenomicRegion& gr);
-
-  uint16_t maxCov() const;
 
   /** Make an empty coverage */
   STCoverage() {}
 
-  /*! Add to coverage objects together to get total coverge 
-   * 
-   * @param cov Coverage object to add to current object
+  /** Clear the coverage */
+  void clear();
+
+  /** Add a read to this coverage track
+   * @param r Read to add. Unmapped reads without a position are ignored.
+   * @param buff Number of bases to trim off both ends of the alignment before adding
+   * @param full_length Extend the alignment by its soft-clips
    */
-  //void combineCoverage(Coverage &cov);
+  void addRead(const SeqLib::BamRecord &r, int buff, bool full_length);
 
-  /** Return a short summary string of this coverage object */
-  void ToBedgraph(std::ofstream * o, const SeqLib::BamHeader) const;
-  
-  /** Print the entire data */
-  friend std::ostream& operator<<(std::ostream &out, const STCoverage &c);
-
-  /** Return the coverage count at a position */
+  /** Return the coverage count at a position (0 if never covered) */
   int getCoverageAtPosition(int chr, int pos) const;
-  
+
+ private:
+
+  static const int BLOCK_BITS = 12;
+  static const int32_t BLOCK_SIZE = 1 << BLOCK_BITS;
+
+  typedef std::array<int32_t, BLOCK_SIZE> Block;
+
+  static uint64_t key(int chr, int32_t pos) {
+    return ((uint64_t)(uint32_t)chr << 32) | (uint32_t)(pos >> BLOCK_BITS);
+  }
+
+  std::unordered_map<uint64_t, Block> m_map; // (chromosome id, block number) -> counts
+
 };
 
 #endif

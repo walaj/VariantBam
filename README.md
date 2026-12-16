@@ -1,4 +1,4 @@
-[![Build Status](https://travis-ci.org/walaj/VariantBam.svg?branch=master)](https://travis-ci.org/walaj/VariantBam)
+[![CI](https://github.com/walaj/VariantBam/actions/workflows/ci.yml/badge.svg)](https://github.com/walaj/VariantBam/actions/workflows/ci.yml)
 
 VariantBam: Filtering and profiling of next-generational sequencing data using region-specific rules
 ======================================================================================================
@@ -8,12 +8,14 @@ VariantBam: Filtering and profiling of next-generational sequencing data using r
 [Bioinformatics Paper][biop]
 Wala, J., C. Zhang, M. Meyerson, R. Beroukhim. VariantBam: filtering and profiling of nextgenerational sequencing data using region-specific rules. 2016. Bioinformatics, doi: 10.1093/bioinformatics/btw111 
 
-**NOTE:** VariantBam recently was updated to use the more universal JSON syntax, and to remove all dependencies on Boost to make installation easier.
+**NOTE:** Version 1.5.0 moves the build to CMake and to a system [HTSlib][hlib], and fixes a number of long-standing bugs.
+See [What changed in 1.5.0](#what-changed-in-150).
 
 Table of contents
 =================
 
-  * [Installation](#gh-md-toc)
+  * [Installation](#installation)
+  * [What changed in 1.5.0](#what-changed-in-150)
   * [Description](#description)
   * [Examples](#examples)
   * [Rules script syntax](#rules-script-syntax)
@@ -33,42 +35,44 @@ Table of contents
 
 Installation
 ============
-I have succesfully built on Unix with GCC-4.8, 4.9 and 5.1
+VariantBam needs a C++17 compiler (GCC >= 9 or Clang >= 9), CMake >= 3.14 and [HTSlib][hlib] (developed and tested against 1.16; 1.10 or newer should work).
+It builds on Linux and macOS, on x86-64 and ARM64.
 
-```
-git clone --recursive https://github.com/jwalabroad/VariantBam.git
-cd VariantBam
-./configure
-make 
-```
-
-To add support for reading BAMs, etc with HTTPS, FTP, S3, Google cloud, etc, you must compile and link with libcurl.
 ```bash
-## set hts to build with libcurl links and hfile_libcurl.c
-cd VariantBam/SeqLib/htslib
-./configure --enable-libcurl 
-## compile seqlib with libcurl support
-cd ../../ # back to VariantBam main directory
-./configure LDFLAGS="-lcurl -lcrypto"
-make 
-make install ## if no root or didn't configure with --prefix, binary is found at src/variant
+## get htslib, if you do not have it: one of
+##   sudo apt install libhts-dev
+##   brew install htslib
+##   conda install -c bioconda htslib
 
-## test
-variant gs://isb-cgc-open/ccle/LUSC/DNA-Seq/C836.NCI-H1339.2.bam | head
+git clone https://github.com/walaj/VariantBam.git
+cd VariantBam
+git submodule update --init SeqLib   ## the BWA / fermi-lite submodules of SeqLib are not needed
+
+cmake -S . -B build
+cmake --build build -j 4             ## the binary is build/variant
+ctest --test-dir build               ## optional: run the tests (needs samtools and python3)
+cmake --install build                ## optional: install to /usr/local/bin (or use --prefix)
 ```
+
+If HTSlib is somewhere CMake does not find by itself, point to it with ``cmake -S . -B build -DHTSLIB_DIR=/path/to/htslib``.
+
+Reading and writing over HTTPS, FTP, S3 or Google Cloud (e.g. ``variant gs://bucket/file.bam``) works whenever the HTSlib that
+VariantBam is linked to was built with libcurl, which is the case for the packaged versions above.
 
 Quick Start
 ===========
 ```
-## using the included test BAM (HCC1143)
-BAMOUTPUT='-b'
-VariantBam/src/variant test/small.bam -g 'X:1,000,000-1,100,000' --min-mapq 10 $BAMOUTPUT -o mini.bam -v
+## filter a region, keeping reads with mapping quality of at least 10
+variant in.bam -g 'X:1,000,000-1,100,000' --min-mapq 10 -b -o mini.bam -v
 
 ## can stream in and out (out is binary stream with -b flag)
-samtools view -h test/small.bam | variant - --min-mapq 10 -b | bamToBed > out.bed
+samtools view -h in.bam | variant - --min-mapq 10 -b | bamToBed > out.bed
+
+## use 4 extra threads for reading and for writing compressed files
+variant in.bam --min-mapq 10 -b -t 4 -o mini.bam
 
 ## get help
-VariantBam/src/variant --help
+variant --help
 
 ## TL;DR examples
 
@@ -89,6 +93,43 @@ variant <bam> --min-mapq 20 --min-ins 10 --min-del 10 | wc -l
 ## subsample to max-coverage. BAM must be sorted
 variant <bam> -m 100 -o mini.bam -v -b
 ```
+
+Rule flags given on the command line (``--min-mapq``, ``--min-clip``, ``-f``, ...) apply to the region flag (``-g``, ``-G``, ``-l``, ``-L``) that comes
+*before* them, or to the whole genome if there is no region flag. Giving a region flag after rule flags is an error.
+
+What changed in 1.5.0
+=====================
+
+Build
+* CMake replaces autotools. HTSlib is no longer bundled (it was a copy of 1.5, from 2017); the installed HTSlib is used.
+* SeqLib was updated to its current version. Only the parts of SeqLib that VariantBam needs are compiled, so BWA and fermi-lite
+  (and their x86-only code) are no longer built. VariantBam now builds on ARM64 without workarounds.
+* A regression test suite (``test/run_tests.sh``) and GitHub Actions CI were added.
+
+Fixes
+* ``variant`` hung forever on ARM64 Linux while reading its options ([#24](https://github.com/walaj/VariantBam/issues/24)).
+* ``removeElem: elem of value ... is below min bin / above max bin`` crashes
+  ([#19](https://github.com/walaj/VariantBam/issues/19), [#25](https://github.com/walaj/VariantBam/issues/25)), which hit BAMs holding reads
+  without a stored sequence (e.g. secondary alignments) or insert sizes above 250 Mb. The QC statistics behind them were
+  being collected on every run; they are now only collected with ``-q``, and count such reads instead of stopping.
+* ``-m`` (max coverage) on long reads: the coverage window was sized by the stored sequence length and could be far too small for
+  reads stored without sequence or with large skips, which let through too many reads ([#22](https://github.com/walaj/VariantBam/issues/22)).
+  VariantBam is also about 2.5x faster than before, with and without ``-m``.
+* ``-l`` / ``-L`` (mate-linked regions) no longer take a pair whose mate only reaches the region with its soft-clipped
+  bases ([#17](https://github.com/walaj/VariantBam/issues/17)). The mate CIGAR (``MC`` tag) is used if present, otherwise the template length.
+* ``-k`` with overlapping or neighboring regions wrote the reads that span two regions twice.
+* The last line of a BED file without a final newline was dropped. For a one-line BED that meant *no* region, and so no filtering.
+* A region (``-g`` etc, or ``"region"`` in JSON) from which no regions can be read is now an error. It used to silently become whole-genome.
+* ``-F`` with more than one bit set (e.g. ``-F 3844``) only excluded reads with *all* of the bits. It now excludes reads with any of them, like samtools.
+* JSON: ``"subsample"`` removed every read, ``"!motif"`` did the same as ``"motif"``, and ``"fwd_strand"``, ``"rev_strand"``, ``"mate_fwd_strand"``,
+  ``"mate_rev_strand"``, ``"xp"``, ``"supp"``, ``"len"``, ``"matelinked"``, ``"flag"`` and ``"!flag"`` were documented here but ignored. They work now.
+  Keys that are not known give a warning instead of being silently ignored.
+* ``-Q`` with ``-m`` wrote the reads out of order.
+* ``--qc-file <file>`` and ``--no-output`` (the long forms of ``-q`` and ``-x``) did not work.
+* The QC report counted secondary instead of supplementary reads, and lost the counts of the overflow bins (e.g. insert size > 2000).
+* Write errors (full disk, closed pipe) are now detected and reported, and all errors exit with a non-zero status and a message
+  rather than an uncaught exception.
+* ``--help`` and ``--version`` exit with status 0.
 
 Description
 ===========
@@ -111,6 +152,7 @@ VariantBam packages into a single executable a number of filtering features not 
 > 7. Count reads that satisfy any number of user-defined properties
 > 8. Selectively strip alignment tags
 > 9. Support for sub-sampling to obtain a BAM file with a coverage limit
+> 10. Multi-threaded reading and writing of compressed files (``-t``)
 
 VariantBam is implemented in C++ and uses [HTSlib][hlib], a highly optimized C library used as the core of [Samtools][samtools] and [BCFtools][bcf].
 
@@ -219,6 +261,13 @@ Massive read-pileups can occur at repetitive regions. These can reduced with Var
 ### BAM must be sorted
 variant $bam -m 100 -o mini.bam -b
 ```
+
+How it works: each read is kept with probability ``max coverage / coverage at the read``, where the coverage is taken at the two ends
+of the alignment of the read, from all of the reads in the file. The draw is a function of the read name, so that the two mates of a pair are (nearly always) kept
+or dropped together, and so that the result is the same from run to run. Regions below the max coverage are left as they are.
+Because reads are sampled rather than counted off, the max coverage is a target and not a hard cap: the coverage of the
+output scatters around it (for 100x of long reads sampled to 50x, expect about 40-60x). A negative value (``-m -10``) instead drops the reads
+in regions with less than that coverage.
 
 ##### Example Use 9
 Obtain basic QC stats from a BAM file, or profile how many reads were accepted by each rule
@@ -428,9 +477,12 @@ minimum accepted value (``"mapq" : 30``). To instead reject reads in this bounda
 ``"mapq" : [100, 30]`` accepts only reads with MAPQ < 30 || MAPQ > 100.
 
 ###### Flag rules
-Flag rules can be input using keywords like ``"mapped" : true`` or more versatily using the raw alginmetn flag ``"!flag" : 4``. Use
-``flag`` to set all of the flags that must be turned on, and ``!flag`` for that must be turned off. Thus, ``"!flag" : 4``
-requires that the "unmapped" bit be turned off, and so accepts only mapped reads.
+Flag rules can be input using keywords like ``"mapped" : true`` or more versatily using the raw alignment flag ``"!flag" : 4``. Use
+``flag`` to set all of the flags that must be turned on, and ``!flag`` for those that must all be turned off. Thus, ``"!flag" : 4``
+requires that the "unmapped" bit be turned off, and so accepts only mapped reads. (``flag`` is the same as ``allflag``, and ``!flag`` the same as ``!anyflag``.)
+
+The orientation rules (``ff``, ``fr``, ``rf``, ``rr``) need both mates to be mapped. Pairs with the mates on two different
+chromosomes have no orientation and are not removed by them: add ``"ic" : false`` to a rule to leave those out.
 
 ###### Motif rules
 A set of motifs can be supplied, so that only reads with (or without) the motif are accepted. A motif file is just a list of sequences in upper case, separated by newlines.
@@ -438,10 +490,11 @@ Reverse complements are not automatically considered,
 so these must be explicitly provided. To include reads with a motif, use the ``--motif`` flag for simple rules, or in JSON specify ``"motif" : "motiffile.txt"``. To
 exclude reads with a motif, use JSON key-value pair: ``"!motif" : "motiffile.txt"``.
 
-Variant BAM can also filter based on the number of ``N`` bases in a read, with the ``nbases`` key, input as a range rule (``"nbaes" : [0,3]``)
+Variant BAM can also filter based on the number of ``N`` bases in a read, with the ``nbases`` key, input as a range rule (``"nbases" : [0,3]``).
+The same limit is applied to the longest skipped stretch (``N``) in the CIGAR, as in spliced RNA-seq reads.
 
 ###### Tag rules
-Filters can be made based on the value of an alignment tag. Supported tags include "rg" (read-group), "nm" (number mismatches), and "xp" (number of supplementary alignments).
+Filters can be made based on the value of an alignment tag. Supported tags include "rg" (read-group), "nm" (number mismatches), and "xp" (number of chimeric alignments listed in the SA or XP tag).
 
 ###### Cigar rules
 Filters can be supplied to enforce a min (or max) number of insertions or deletions, or number of clipped reads. Note that this refers to the max element size. e.g. a CIGAR
@@ -472,39 +525,51 @@ Full list of available JSON rules
 
 ```
     #RULE           #EXAMPLE                   #DESCRIPTION OF EXAMPLE / FLAG
-    anyflag         "anyflag" : 4              Set the flag bits that, if ON pass read
-    !anyflag        "!anyflag" : 4             Set the flag bits that, if OFF pass read
-    allflag         "allflag" : 4              Require that all these flag bits be ON
-    !allflag        "!allflag" : 4             Require that all these flag bits be OFF
-    motif           "motif" : seqs.txt         File containing substrings that must be present in the sequence.
+    allflag         "allflag" : 3              Read must have all of these flag bits ON
+    !allflag        "!allflag" : 3             Read must not have all of these flag bits ON
+    anyflag         "anyflag" : 12             Read must have at least one of these flag bits ON
+    !anyflag        "!anyflag" : 3840          Read must have all of these flag bits OFF
+    flag            "flag" : 3                 Same as allflag
+    !flag           "!flag" : 3840             Same as !anyflag
+    motif           "motif" : seqs.txt         File containing substrings, one of which must be present in the sequence.
     !motif          "!motif" : seqs.txt        File containing substrings that must NOT be present in the sequence.
     rg              "rg" : "H01PE.2"           Limit to just a single read-group 
-    duplicate       "duplicate" : true         Read must be marked as optical duplicate
-    supp            "supp" : false             Read must be primary alignment
-    qcfail          "qcfail" : false           Read must note be marked as QC Fail
+    duplicate       "duplicate" : true         Read must be marked as duplicate
+    supp            "supp" : false             Read must be a primary alignment (not secondary or supplementary). Also "supplementary"
+    qcfail          "qcfail" : false           Read must not be marked as QC Fail
+    hardclip        "hardclip" : true          Read must have hard-clipped bases
+    paired          "paired" : true            Read must be paired
     fwd_strand      "fwd_strand" : true        Read must be mapped to forward strand
     rev_strand      "rev_strand" : true        Read must be mapped to reverse strand
     mate_fwd_strand "mate_fwd_strand" : true   Mate of read must be mapped to forward strand
     mate_rev_strand "mate_rev_strand" : true   Mate of read must be mapped to reverse strand
-    mapped          "mapped" : true            Read must be unmapped
+    mapped          "mapped" : true            Read must be mapped
     mate_mapped     "mate_mapped" : true       Mate must be mapped
-    subsample       "subsample" : 0.4          Subsample this region to at a certain rate
-    ff              "ff" true                  Read pair must have forward-forward orientation
+    subsample       "subsample" : 0.4          Randomly keep this fraction of the reads (mates are kept together)
+    ff              "ff" : true                Read pair must have forward-forward orientation
     rr              "rr" : true                Read pair must have reverse-reverse orientation
     fr              "fr" : true                Read pair must have forward-reverse orientation (proper)
     rf              "rf" : true                Read pair must have reverse-forward orientation
     ic              "ic" : true                Read pair must have inter-chromosomal mapping
     ... ALL RANGE RULES FOLLOW THE 3 INPUT OPTIONS ILLUSTRATED BELOW ... 
-    ins             "ins"  : [5,101]           Number of inserted bases on the reads (from parsed CIGAR string)
+    ins             "ins"  : [5,101]           Size of the largest insertion in the read (from parsed CIGAR string)
                     "ins" : 5                  ... Take only reads with max insertion size of >= 5
                     "ins" : [101,5]            ... Take only reads with max insertion size NOT in [5,101] (e.g. 0-4)
-    del             "del"  : [5,101]           Number of deleted bases relative to reference (from parsed CIGAR string). 
+    del             "del"  : [5,101]           Size of the largest deletion relative to reference (from parsed CIGAR string). 
+    mapq            "mapq" : [30,100]          Mapping quality
     nm              "nm" : [0,4]               NM tag from BAM (number of mismatches). e.g. must be 0-4 inclusive
     xp              "xp" : [0,4]               Number of chimeric aligments, with XP or SA tag from BAM
     isize           "isize" : [100,500]        Insert size, where all insert sizes are converted to positive.
-    len             "len" : [80,101]           Length of the read following phred trimming. If phred trimming, don't count hardclips. If not, then HC count to length
+    length          "length" : [80,101]        Length of the read following phred trimming (if --min-phred is given). Also "len"
     clip            "clip" : [0,5]             Number of clipped bases following phred trimming
-    nbases          "nbases" : [0,5]           Removed reads that have within this range of N bases.
+    nbases          "nbases" : [0,5]           Number of N bases in the read, and length of the longest N (skip) in the CIGAR
+
+    ... KEYS OF A REGION ...
+    region          "region" : "my.bed"        BED / VCF file or samtools-style string. Leave out (or "WG") for whole genome
+    pad             "pad" : 100                Widen each region by this many bases on both sides
+    matelink        "matelink" : true          Also take reads whose mate is in the region. Also "matelinked"
+    exclude         "exclude" : true           Reads that pass the rules in this region are removed rather than kept
+    rules           "rules" : [{...}, {...}]   The rules. A read has to pass one of them
 ```
 
 Attributions
@@ -520,7 +585,7 @@ This project was developed in collaboration with the Cancer Genome Analysis team
 * Esther Rheinbay 
 * Gordon Saksena
 
-[license]: https://github.com/jwalabroad/VariantBam/blob/master/LICENSE
+[license]: https://github.com/walaj/VariantBam/blob/master/LICENSE
 
 [hlib]: https://github.com/samtools/htslib
 
