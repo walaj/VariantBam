@@ -1,8 +1,5 @@
 {
-   "global" : {
-         "region" : "WG", 
-	 "rules" : [{"!flag" : 3840, "phred" : 5}]
-              },
+   "global" : {"!flag" : 3840},
    "SV" :   {
         "region" : "WG",
         "rules" : [{"isize" : [0,1200], "mapped" : true, "mate_mapped" : false, "mapq" : [1,100]},

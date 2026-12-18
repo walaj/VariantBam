@@ -1,36 +1,19 @@
-SVSim*
+# build trees
+build*/
+# editor / OS droppings
+*~
 [#]*[#]
 .\#*
-*~
-*.csv
-*.o
-*.gif
-*.gcda
-*.gcno
-*.gcov
-.*
-Test
-autom4te.cache
+.DS_Store
 .Rhistory
-.in
-.deps*
-html
-latex
-config.log
-tmp*
-libhts.*
-libsnowtools.a
-libaho*
-libbwa.a
-example*
-tabix
-htsfile
-bgzip
-back*
-*.m4
+# outputs of test runs and examples
 *.bam
-variant
-stamp-h1
+*.bai
+*.cram
+*.crai
+tmp*
+# leftovers from the old autotools build
+*.o
+/src/variant
+config.log
 config.status
-Makefile
-*.pico
