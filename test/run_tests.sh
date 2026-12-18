@@ -30,7 +30,12 @@ ok()   { npass=$((npass + 1)); echo "  ok    $1"; }
 fail() { nfail=$((nfail + 1)); echo "  FAIL  $1"; }
 
 # eq <name> <got> <expected>
-eq() { if [ "$2" = "$3" ]; then ok "$1"; else fail "$1 (got '$2', expected '$3')"; fi; }
+# (leading blanks are dropped first: BSD wc pads its counts)
+trim() { printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'; }
+eq() {
+  got=$(trim "$2"); want=$(trim "$3")
+  if [ "$got" = "$want" ]; then ok "$1"; else fail "$1 (got '$got', expected '$want')"; fi
+}
 # between <name> <got> <low> <high>
 between() { if [ "$2" -ge "$3" ] && [ "$2" -le "$4" ]; then ok "$1"; else fail "$1 (got $2, expected $3..$4)"; fi; }
 # samtools view on a file: arguments that look like regions go after the
